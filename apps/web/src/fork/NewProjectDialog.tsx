@@ -34,6 +34,8 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import {
   Select,
+  SelectGroup,
+  SelectGroupLabel,
   SelectItem,
   SelectPopup,
   SelectTrigger,
@@ -49,11 +51,16 @@ import {
   useServerConfigs,
 } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
-import { readEnvironmentProviders, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  readEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
 
-const NO_FOLDER = "none";
+const folderKeyOf = (environmentId: EnvironmentId, folderId: string | null) =>
+  `${environmentId}:${folderId ?? ""}`;
 const LEAD_INSTANCE_ID = ProviderInstanceId.make("claudeAgent");
 /** The lead mostly plans and routes, so it runs a strong model at low effort. */
 const LEAD_MODEL: ModelSelection = {
@@ -86,7 +93,8 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
   const folders = useProjects().filter((project) => project.archivedAt == null);
   const serverConfigs = useServerConfigs();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
+  const { environments } = useEnvironments();
+  const { scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   const setTag = useOrchestrationCommand(threadEnvironment.setTag, { reportFailure: false });
   const setAutoSettle = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
@@ -98,20 +106,39 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const folderOptions = [
-    ...(scratchEnvironmentId(primaryEnvironmentId) === null
-      ? []
-      : [{ value: NO_FOLDER, label: "No folder" }]),
-    ...folders
-      .filter((folder) => folder.workspaceRoot !== scratchWorkspaceRootFor(folder.environmentId))
-      .map((folder) => ({
-        value: `${folder.environmentId}:${folder.id}`,
-        label: folder.title,
-      }))
-      .toSorted((a, b) => a.label.localeCompare(b.label)),
-  ];
-
-  const folderKey = chosenFolderKey ?? folderOptions[0]?.value ?? NO_FOLDER;
+  // A nested project reports to its parent's lead, so the parent's machine comes first.
+  const firstEnvironmentId = parent?.lead.environmentId ?? primaryEnvironmentId;
+  const machines = environments
+    .map(({ environmentId, label }) => ({
+      environmentId,
+      label,
+      folders: [
+        ...(scratchWorkspaceRootFor(environmentId) === null
+          ? []
+          : [{ key: folderKeyOf(environmentId, null), title: "No folder" }]),
+        ...folders
+          .filter(
+            (folder) =>
+              folder.environmentId === environmentId &&
+              folder.workspaceRoot !== scratchWorkspaceRootFor(environmentId),
+          )
+          .map((folder) => ({ key: folderKeyOf(environmentId, folder.id), title: folder.title }))
+          .toSorted((a, b) => a.title.localeCompare(b.title)),
+      ],
+    }))
+    .filter((machine) => machine.folders.length > 0)
+    .toSorted(
+      (a, b) =>
+        Number(b.environmentId === firstEnvironmentId) -
+          Number(a.environmentId === firstEnvironmentId) || a.label.localeCompare(b.label),
+    );
+  const folderItems = machines.flatMap((machine) =>
+    machine.folders.map(({ key, title }) => ({
+      value: key,
+      label: machines.length > 1 ? `${title} · ${machine.label}` : title,
+    })),
+  );
+  const folderKey = chosenFolderKey ?? folderItems[0]?.value ?? null;
 
   const leadModel = (environmentId: EnvironmentId): ModelSelection => {
     const offered = readEnvironmentProviders(environmentId)?.some(
@@ -126,13 +153,13 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
   };
 
   const createProject = async () => {
+    const machine = machines.find((entry) => entry.folders.some(({ key }) => key === folderKey));
     const folder =
-      folders.find((entry) => `${entry.environmentId}:${entry.id}` === folderKey) ??
-      (await (async () => {
-        const environmentId = scratchEnvironmentId(primaryEnvironmentId);
-        return environmentId === null ? null : openScratchProject(environmentId);
-      })());
-    if (!folder) return "Choose a folder. This machine can't start threads without one.";
+      folders.find((entry) => folderKeyOf(entry.environmentId, entry.id) === folderKey) ??
+      (machine && folderKey === folderKeyOf(machine.environmentId, null)
+        ? await openScratchProject(machine.environmentId)
+        : null);
+    if (!folder) return "Choose a folder first.";
     const { environmentId } = folder;
     if (!readEnvironmentThreadGroupsEnabled(environmentId))
       return "Turn on Settings → Labs → Thread groups for this machine first.";
@@ -267,15 +294,22 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor={`${id}-folder`}>Folder</Label>
-              <Select items={folderOptions} value={folderKey} onValueChange={setFolderKey}>
+              <Select items={folderItems} value={folderKey} onValueChange={setFolderKey}>
                 <SelectTrigger id={`${id}-folder`}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectPopup>
-                  {folderOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
+                  {machines.map((machine) => (
+                    <SelectGroup key={machine.environmentId}>
+                      {machines.length > 1 ? (
+                        <SelectGroupLabel>{machine.label}</SelectGroupLabel>
+                      ) : null}
+                      {machine.folders.map((folder) => (
+                        <SelectItem key={folder.key} value={folder.key}>
+                          {folder.title}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
                   ))}
                 </SelectPopup>
               </Select>
