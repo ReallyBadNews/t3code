@@ -456,6 +456,9 @@ export interface ThreadSubagentsOverview {
     ThreadId,
     ReadonlyArray<ThreadSubagentOverviewRow>
   >;
+  /** Every counted row, including those nested under workflow members. */
+  readonly countedRows: ReadonlyArray<ThreadSubagentOverviewRow>;
+  /** The status each of `countedRows` counts as, by index. */
   readonly statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>;
   readonly totalCount: number;
   readonly liveCount: number;
@@ -1173,6 +1176,7 @@ export function deriveThreadSubagentsOverview(input: {
     rootNodes.map(markWorkflowSubtreeActive).sort(compareOverviewNodes),
   );
 
+  const countedRows: ThreadSubagentOverviewRow[] = [];
   const statuses: OrchestrationV2TurnItemStatus[] = [];
   let totalCount = 0;
   let liveCount = 0;
@@ -1183,6 +1187,7 @@ export function deriveThreadSubagentsOverview(input: {
         ? (activeWorkflowMemberStatus(row.workflowGroup) ?? row.status)
         : row.status;
     totalCount += 1;
+    countedRows.push(row);
     statuses.push(effectiveStatus);
     if (isActiveSubagentStatus(effectiveStatus)) liveCount += 1;
     else if (isTerminalSubagentStatus(effectiveStatus)) settledCount += 1;
@@ -1195,6 +1200,7 @@ export function deriveThreadSubagentsOverview(input: {
   return {
     rows,
     workflowMemberDescendants,
+    countedRows,
     statuses,
     totalCount,
     liveCount,
