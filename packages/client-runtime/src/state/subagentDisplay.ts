@@ -53,22 +53,29 @@ const SUBAGENT_STATUS_COUNTS = {
   idle: ({ count }: { count: number }) => msg`${{ count }} idle`,
 };
 
-export function summarizeSubagentStatuses(
+export type SubagentStatusGroup = keyof typeof SUBAGENT_STATUS_COUNTS;
+
+export function subagentStatusGroup(status: OrchestrationV2TurnItemStatus): SubagentStatusGroup {
+  if (status === "pending" || status === "running" || status === "waiting") return "working";
+  if (status === "completed") return "done";
+  if (status === "failed" || status === "idle") return status;
+  return "stopped";
+}
+
+/** Labels for the groups that have agents, plus `selected` even once its last agent leaves it. */
+export function subagentStatusCounts(
   statuses: ReadonlyArray<OrchestrationV2TurnItemStatus>,
+  selected: SubagentStatusGroup | null,
   resolve: M = mSource,
-): string {
+): ReadonlyArray<{ readonly group: SubagentStatusGroup; readonly label: string }> {
   const counts = { working: 0, done: 0, failed: 0, stopped: 0, idle: 0 };
-  for (const status of statuses) {
-    if (status === "pending" || status === "running" || status === "waiting") counts.working += 1;
-    else if (status === "completed") counts.done += 1;
-    else if (status === "failed") counts.failed += 1;
-    else if (status === "idle") counts.idle += 1;
-    else counts.stopped += 1;
-  }
-  return (Object.keys(counts) as Array<keyof typeof counts>)
-    .filter((key) => counts[key] > 0)
-    .map((key) => resolve(SUBAGENT_STATUS_COUNTS[key]({ count: counts[key] })))
-    .join(" · ");
+  for (const status of statuses) counts[subagentStatusGroup(status)] += 1;
+  return (Object.keys(counts) as Array<SubagentStatusGroup>)
+    .filter((group) => counts[group] > 0 || group === selected)
+    .map((group) => ({
+      group,
+      label: resolve(SUBAGENT_STATUS_COUNTS[group]({ count: counts[group] })),
+    }));
 }
 
 export function formatSubagentDisplayTitle(title: string): string {

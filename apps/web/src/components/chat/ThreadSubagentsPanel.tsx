@@ -12,7 +12,9 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
   subagentDetailPreview,
-  summarizeSubagentStatuses,
+  subagentStatusCounts,
+  subagentStatusGroup,
+  type SubagentStatusGroup,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isTerminalSubagentStatus,
@@ -131,6 +133,8 @@ interface PanelCtxValue {
   readonly openInMain: (threadId: ThreadId) => void;
   readonly stopTarget: (stopKey: string, target: PanelSubagentStopTarget) => void;
 }
+
+const NO_DESCENDANTS: PanelCtxValue["workflowMemberDescendants"] = new Map();
 
 const PanelCtx = createContext<PanelCtxValue | null>(null);
 
@@ -856,6 +860,26 @@ function SubagentRowItem(props: {
   );
 }
 
+function StatusFilterButton(props: {
+  readonly pressed: boolean;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={props.pressed}
+      onClick={props.onClick}
+      className={cn(
+        "cursor-pointer rounded-sm px-1 py-0.5 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        props.pressed && "bg-accent text-foreground",
+      )}
+    >
+      {props.children}
+    </button>
+  );
+}
+
 export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const configs = useServerConfigs();
   if (configs.get(threadRef.environmentId) === undefined) return null;
@@ -902,6 +926,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     () => new Map(),
   );
   const [scrollElement, setScrollElement] = useState<HTMLElement | null>(null);
+  const [statusFilter, setStatusFilter] = useState<SubagentStatusGroup | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
   const overview = deriveThreadSubagentsOverview({
@@ -913,6 +938,14 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     childShellsComplete: familyReadState === "settled",
     resolve: m,
   });
+
+  // Matches are listed flat, since a match's parent may not match.
+  const visibleRows =
+    statusFilter === null
+      ? overview.rows
+      : overview.countedRows
+          .filter((_, index) => subagentStatusGroup(overview.statuses[index]!) === statusFilter)
+          .map((row) => ({ ...row, depth: 0 }));
 
   // A workflow starts expanded when it is active as its row first appears, and stays as it is
   // from then on, whether or not its row has been scrolled into view yet.
@@ -1014,7 +1047,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           providersByInstanceId,
           providersByEnvironment,
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
-          workflowMemberDescendants: overview.workflowMemberDescendants,
+          workflowMemberDescendants:
+            statusFilter === null ? overview.workflowMemberDescendants : NO_DESCENDANTS,
           stoppingId,
           expandedWorkflows,
           openPhases,
@@ -1059,12 +1093,17 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                 role="list"
                 aria-label={gt`Subagents`}
                 scrollElement={scrollElement}
-                data={overview.rows}
+                data={visibleRows}
                 keyExtractor={(row) => row.key}
                 renderItem={({ item: row }) => <SubagentRowItem row={row} />}
                 estimatedItemSize={48}
                 drawDistance={480}
               />
+              {visibleRows.length === 0 ? (
+                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
+                  <T>No subagents with this status</T>
+                </p>
+              ) : null}
               {familyReadState === "failed" ? (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                   <span className="min-w-0 truncate">
@@ -1082,10 +1121,22 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             </div>
           </ScrollArea>
 
-          <footer className="flex items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
-            <span className="min-w-0 truncate tabular-nums">
-              {summarizeSubagentStatuses(overview.statuses, m)}
-              {" · "}
+          <footer className="flex flex-wrap items-center border-t border-border/60 px-1.5 py-1 text-2xs text-muted-foreground tabular-nums">
+            {subagentStatusCounts(overview.statuses, statusFilter, m).map(({ group, label }) => (
+              <Fragment key={group}>
+                <StatusFilterButton
+                  pressed={statusFilter === group}
+                  onClick={() => setStatusFilter(statusFilter === group ? null : group)}
+                >
+                  {label}
+                </StatusFilterButton>
+                <span aria-hidden>·</span>
+              </Fragment>
+            ))}
+            <StatusFilterButton
+              pressed={statusFilter === null}
+              onClick={() => setStatusFilter(null)}
+            >
               {gt`${plural(
                 { count: overview.totalCount },
                 {
@@ -1093,7 +1144,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
                   other: part`${{ count: overview.totalCount }} subagents`,
                 },
               )}`}
-            </span>
+            </StatusFilterButton>
           </footer>
         </div>
       </PanelCtx>
