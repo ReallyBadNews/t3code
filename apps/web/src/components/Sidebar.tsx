@@ -260,6 +260,8 @@ import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcu
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { ForkSidebarSections } from "../fork/ForkSidebarSections";
+import { isProjectThread } from "@t3tools/client-runtime/state/thread-projects";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -843,15 +845,16 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
             getId: threadShellKey,
           }),
     draggableThreadKeys,
-    activeThreads:
-      optimisticDrop?.section !== "active" || optimisticDrop.order === null
-        ? partition.activeThreads
-        : orderItemsByPreferredIds({
-            items: partition.activeThreads,
-            preferredIds: optimisticDrop.order,
-            getId: threadShellKey,
-          }),
-    workingThreads: partition.workingThreads,
+    // Fork: open project threads list under Projects. Pinned, snoozed and settled ones stay here.
+    activeThreads: (optimisticDrop?.section !== "active" || optimisticDrop.order === null
+      ? partition.activeThreads
+      : orderItemsByPreferredIds({
+          items: partition.activeThreads,
+          preferredIds: optimisticDrop.order,
+          getId: threadShellKey,
+        })
+    ).filter((thread) => !isProjectThread(thread)),
+    workingThreads: partition.workingThreads.filter((thread) => !isProjectThread(thread)),
     snoozedThreads: partition.snoozedThreads,
     settledThreads: partition.settledThreads,
     visibleThreads: partition.visibleThreads,
@@ -3928,6 +3931,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           </SidebarGroup>
         }
       >
+        {showThreadList ? (
+          <ForkSidebarSections
+            threads={threads}
+            now={snoozeNow}
+            routeThreadKey={routeRowThreadKey}
+            onOpenThread={navigateToThread}
+            onNewThread={(projectRef, group) => {
+              if (isMobile) setOpenMobile(false);
+              void handleNewThread(projectRef, { group });
+            }}
+          />
+        ) : null}
         <SidebarGroup className="flex-1" role="presentation">
           {showRecentSearches ? (
             <>
