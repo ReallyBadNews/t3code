@@ -15,10 +15,19 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type FolderLocation,
+  NO_FOLDER_KEY,
+  projectFolders,
+  resolveFolderLocation,
+} from "@t3tools/client-runtime/state/project-folders";
+import { formatSelectedEffort } from "@t3tools/client-runtime/state/thread-execution";
 import { useNavigate } from "@tanstack/react-router";
+import { useMessages } from "gt-react";
 import { useId, useState } from "react";
 import { create } from "zustand";
 
+import { runtimeModeConfig } from "../components/chat/runtimeModeConfig";
 import { DialogWindow } from "../components/DialogWindow";
 import { Button } from "../components/ui/button";
 import {
@@ -32,35 +41,21 @@ import {
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
-import {
-  Select,
-  SelectGroup,
-  SelectGroupLabel,
-  SelectItem,
-  SelectPopup,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select";
 import { Textarea } from "../components/ui/textarea";
 import { toastManager } from "../components/ui/toast";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { newMessageId, newThreadId, randomUUID } from "../lib/utils";
-import {
-  readEnvironmentThreadGroupsEnabled,
-  useProjects,
-  useServerConfigs,
-} from "../state/entities";
+import { cn, newMessageId, newThreadId, randomUUID } from "../lib/utils";
+import { useProjects, useServerConfigs } from "../state/entities";
 import { threadEnvironment } from "../state/threads";
 import {
-  readEnvironmentProviders,
+  useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { buildThreadRouteParams } from "../threadRoutes";
+import { FolderPicker, MachinePicker, shortPath } from "./ProjectFolderPicker";
 
-const folderKeyOf = (environmentId: EnvironmentId, folderId: string | null) =>
-  `${environmentId}:${folderId ?? ""}`;
 const LEAD_INSTANCE_ID = ProviderInstanceId.make("claudeAgent");
 /** The lead mostly plans and routes, so it runs a strong model at low effort. */
 const LEAD_MODEL: ModelSelection = {
@@ -90,7 +85,9 @@ export function NewProjectDialogHost() {
 function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; close: () => void }) {
   const id = useId();
   const navigate = useNavigate();
-  const folders = useProjects().filter((project) => project.archivedAt == null);
+  const m = useMessages();
+  const projects = useProjects();
+  const providers = useEnvironmentProvidersIgnoringCheckedAt();
   const serverConfigs = useServerConfigs();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { environments } = useEnvironments();
@@ -103,69 +100,93 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
   const [name, setName] = useState("");
   const [goal, setGoal] = useState("");
   const [chosenFolderKey, setFolderKey] = useState<string | null>(null);
+  const [chosenLocation, setLocation] = useState<{
+    key: string;
+    environmentId: EnvironmentId;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // A nested project reports to its parent's lead, so the parent's machine comes first.
-  const firstEnvironmentId = parent?.lead.environmentId ?? primaryEnvironmentId;
-  const machines = environments
-    .map(({ environmentId, label }) => ({
-      environmentId,
-      label,
-      folders: [
-        ...(scratchWorkspaceRootFor(environmentId) === null
-          ? []
-          : [{ key: folderKeyOf(environmentId, null), title: "No folder" }]),
-        ...folders
-          .filter(
-            (folder) =>
-              folder.environmentId === environmentId &&
-              folder.workspaceRoot !== scratchWorkspaceRootFor(environmentId),
-          )
-          .map((folder) => ({ key: folderKeyOf(environmentId, folder.id), title: folder.title }))
-          .toSorted((a, b) => a.title.localeCompare(b.title)),
-      ],
-    }))
-    .filter((machine) => machine.folders.length > 0)
-    .toSorted(
-      (a, b) =>
-        Number(b.environmentId === firstEnvironmentId) -
-          Number(a.environmentId === firstEnvironmentId) || a.label.localeCompare(b.label),
+  const machines = environments.map(({ environmentId, label, connection }) => ({
+    environmentId,
+    label,
+    scratchWorkspaceRoot: scratchWorkspaceRootFor(environmentId),
+    unavailable:
+      connection.phase !== "connected"
+        ? "offline"
+        : serverConfigs.get(environmentId)?.settings.threadGroupsEnabled === true
+          ? null
+          : "turn on Settings → Labs → Thread groups",
+  }));
+  const folders = projectFolders({
+    projects,
+    machines,
+    preferredEnvironmentId: parent?.lead.environmentId ?? primaryEnvironmentId,
+  });
+  // A nested project starts where its parent's lead works.
+  const isParentLocation = ({ machine, project }: FolderLocation) =>
+    machine.environmentId === parent?.lead.environmentId && project?.id === parent.lead.projectId;
+  const parentFolder = folders.find((entry) => entry.locations.some(isParentLocation));
+  const folder =
+    chosenFolderKey === null
+      ? (parentFolder ?? folders[0] ?? null)
+      : (folders.find(({ key }) => key === chosenFolderKey) ?? null);
+  const parentLocation = parentFolder?.locations.find(isParentLocation);
+  const location =
+    folder &&
+    resolveFolderLocation(
+      folder,
+      chosenLocation ??
+        (parentLocation && {
+          key: parentLocation.key,
+          environmentId: parentLocation.machine.environmentId,
+        }) ??
+        null,
     );
-  const folderItems = machines.flatMap((machine) =>
-    machine.folders.map(({ key, title }) => ({
-      value: key,
-      label: machines.length > 1 ? `${title} · ${machine.label}` : title,
-    })),
-  );
-  const folderKey = chosenFolderKey ?? folderItems[0]?.value ?? null;
+  const chooseLocation = ({ key, machine }: FolderLocation) =>
+    setLocation({ key, environmentId: machine.environmentId });
 
   const leadModel = (environmentId: EnvironmentId): ModelSelection => {
-    const offered = readEnvironmentProviders(environmentId)?.some(
-      (provider) =>
-        provider.instanceId === LEAD_INSTANCE_ID &&
-        provider.enabled &&
-        provider.models.some((model) => model.slug === LEAD_MODEL.model),
-    );
+    const offered = providers
+      .get(environmentId)
+      ?.some(
+        (provider) =>
+          provider.instanceId === LEAD_INSTANCE_ID &&
+          provider.enabled &&
+          provider.models.some((model) => model.slug === LEAD_MODEL.model),
+      );
     return offered
       ? LEAD_MODEL
       : (serverConfigs.get(environmentId)?.settings.defaultModelSelection ?? LEAD_MODEL);
   };
 
+  const runtimeModeOn = (environmentId: EnvironmentId) =>
+    serverConfigs.get(environmentId)?.settings.defaultRuntimeMode ?? "auto";
+  const describeLead = (environmentId: EnvironmentId) => {
+    const selection = leadModel(environmentId);
+    const model = providers
+      .get(environmentId)
+      ?.find((provider) => provider.instanceId === selection.instanceId)
+      ?.models.find((entry) => entry.slug === selection.model);
+    const effort = formatSelectedEffort(selection, model?.capabilities?.optionDescriptors);
+    return `Main thread: ${model?.name ?? selection.model}${effort ? `, ${effort}` : ""} · Permissions: ${m(runtimeModeConfig[runtimeModeOn(environmentId)].label)}`;
+  };
+
   const createProject = async () => {
-    const machine = machines.find((entry) => entry.folders.some(({ key }) => key === folderKey));
-    const folder =
-      folders.find((entry) => folderKeyOf(entry.environmentId, entry.id) === folderKey) ??
-      (machine && folderKey === folderKeyOf(machine.environmentId, null)
-        ? await openScratchProject(machine.environmentId)
-        : null);
     if (!folder) return "Choose a folder first.";
-    const { environmentId } = folder;
-    if (!readEnvironmentThreadGroupsEnabled(environmentId))
-      return "Turn on Settings → Labs → Thread groups for this machine first.";
+    if (!location) {
+      const reasons = folder.locations.map(
+        ({ machine }) => `${machine.label}: ${machine.unavailable ?? "available"}`,
+      );
+      return `Choose another machine or folder. ${reasons.join(", ")}.`;
+    }
+    const { environmentId } = location.machine;
+    const project =
+      folder.key === NO_FOLDER_KEY ? await openScratchProject(environmentId) : location.project;
+    if (!project) return "Could not set up a place to work on that machine.";
     const threadId = newThreadId();
     const modelSelection = leadModel(environmentId);
-    const runtimeMode = serverConfigs.get(environmentId)?.settings.defaultRuntimeMode ?? "auto";
+    const runtimeMode = runtimeModeOn(environmentId);
     const started = await startTurn({
       environmentId,
       input: {
@@ -187,7 +208,7 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
         interactionMode: "default",
         bootstrap: {
           createThread: {
-            projectId: folder.id,
+            projectId: project.id,
             title: name.trim(),
             modelSelection,
             runtimeMode,
@@ -290,29 +311,55 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
                 placeholder="What should it get done? Add links, rules and preferences."
                 value={goal}
                 onChange={(event) => setGoal(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }}
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor={`${id}-folder`}>Folder</Label>
-              <Select items={folderItems} value={folderKey} onValueChange={setFolderKey}>
-                <SelectTrigger id={`${id}-folder`}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectPopup>
-                  {machines.map((machine) => (
-                    <SelectGroup key={machine.environmentId}>
-                      {machines.length > 1 ? (
-                        <SelectGroupLabel>{machine.label}</SelectGroupLabel>
-                      ) : null}
-                      {machine.folders.map((folder) => (
-                        <SelectItem key={folder.key} value={folder.key}>
-                          {folder.title}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))}
-                </SelectPopup>
-              </Select>
+              <div className={cn("grid gap-3", machines.length > 1 && "sm:grid-cols-[3fr_2fr]")}>
+                <div className="flex min-w-0 flex-col gap-1.5">
+                  <Label htmlFor={`${id}-folder`}>Folder</Label>
+                  <FolderPicker
+                    id={`${id}-folder`}
+                    folders={folders}
+                    folder={folder}
+                    showMachines={machines.length > 1}
+                    onChoose={(next, named) => {
+                      setFolderKey(next.key);
+                      if (named) chooseLocation(named);
+                    }}
+                  />
+                </div>
+                {machines.length > 1 ? (
+                  <div className="flex min-w-0 flex-col gap-1.5">
+                    <Label htmlFor={`${id}-machine`}>Machine</Label>
+                    <MachinePicker
+                      id={`${id}-machine`}
+                      folder={folder}
+                      location={location}
+                      onChoose={(next) => {
+                        if (folder) setFolderKey(folder.key);
+                        chooseLocation(next);
+                      }}
+                    />
+                  </div>
+                ) : null}
+              </div>
+              <div className="text-xs text-muted-foreground">
+                <p className="truncate" dir="ltr">
+                  {folder?.key === NO_FOLDER_KEY
+                    ? "The main thread gets its own empty folder."
+                    : location?.project
+                      ? shortPath(location.project.workspaceRoot)
+                      : "\u00a0"}
+                </p>
+                <p className="truncate">
+                  {location ? describeLead(location.machine.environmentId) : "\u00a0"}
+                </p>
+              </div>
             </div>
             {error ? (
               <p role="alert" className="text-destructive-foreground text-sm">
