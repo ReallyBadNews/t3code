@@ -4,7 +4,12 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { isMentionUnread, type Mention, mentionKey } from "@t3tools/client-runtime/state/mentions";
+import {
+  isMentionUnread,
+  type Mention,
+  MENTION_MARKER,
+  mentionKey,
+} from "@t3tools/client-runtime/state/mentions";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   type ListedProject,
@@ -31,6 +36,7 @@ import { Button } from "../components/ui/button";
 import { CollapsibleSectionHeader } from "../components/ui/collapsible-section-header";
 import { MenuItem, MenuSub, MenuSubPopup, MenuSubTrigger } from "../components/ui/menu";
 import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
+import { useSidebarMobile } from "../components/ui/sidebar";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { openAssistantCitation } from "../lib/assistantCitationNavigation";
 import { cn } from "../lib/utils";
@@ -179,16 +185,19 @@ export function ProjectMenuItems(props: {
     .map((entry) => entry.project.group)
     .filter((group) => !within.has(group.id) && group.id !== parentId);
   const moveTo = async (parentId: string | null) => {
-    const target = { environmentId: lead.environmentId };
-    const previous = projectParentTagOf(lead);
-    // Add the new parent first: if the second step fails the project still has one.
-    if (parentId !== null)
-      await setTag({
-        ...target,
-        input: { threadId: lead.id, tag: projectParentTag(parentId), tagged: true },
+    const tagLead = async (tag: string, tagged: boolean) => {
+      const result = await setTag({
+        environmentId: lead.environmentId,
+        input: { threadId: lead.id, tag, tagged },
       });
-    if (previous !== undefined)
-      await setTag({ ...target, input: { threadId: lead.id, tag: previous, tagged: false } });
+      return result._tag === "Success";
+    };
+    const previous = projectParentTagOf(lead);
+    const next = parentId === null ? undefined : projectParentTag(parentId);
+    // Two steps, so a failed one leaves the project where it was.
+    if (next !== undefined && !(await tagLead(next, true))) return;
+    if (previous === undefined || (await tagLead(previous, false))) return;
+    if (next !== undefined) await tagLead(next, false);
   };
   return (
     <>
@@ -326,8 +335,10 @@ function NotificationRow(props: {
 }) {
   const { mention, unread } = props;
   const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
   const open = () => {
     props.onDismiss();
+    if (isMobile) setOpenMobile(false);
     openAssistantCitation(
       navigate,
       {
@@ -338,7 +349,8 @@ function NotificationRow(props: {
         text: mention.headline,
         start: 0,
         end: mention.headline.length,
-        prefix: "",
+        // Tells the headline from the same words later in the reply.
+        prefix: `${MENTION_MARKER} `,
         suffix: "",
       },
       null,
