@@ -215,6 +215,7 @@
     "./thread-group-editor": "./src/threadGroupEditor.ts",
     "./state/thread-groups": "./src/state/threadGroups.ts",
     "./state/thread-projects": "./src/state/threadProjects.ts",
+    "./state/project-folders": "./src/state/projectFolders.ts",
     "./state/mentions": "./src/state/mentions.ts",
     "./state/thread-list": "./src/state/threadList.ts",
     "./state/thread-selection": "./src/state/threadSelection.ts",
