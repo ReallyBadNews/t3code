@@ -612,6 +612,10 @@ export function sidebarCardHeightRem(input: {
   );
 }
 
+/** Fork: how far a nested project and its threads sit in, or undefined at the top level. */
+export const projectInset = (depth: number | undefined) =>
+  depth ? `${depth * 1.25}rem` : undefined;
+
 // useSortable memoizes on its `disabled` object, so a fresh one per render
 // re-renders every row and marker on each sidebar update.
 /**
@@ -893,6 +897,8 @@ type SidebarThreadRowProps = {
   groupTint?: ProjectIconColor | undefined;
   layout: SidebarRowLayout;
   navigationParent?: string | undefined;
+  /** Fork: how deep the row's project is nested. */
+  projectDepth?: number | undefined;
   /** Read by the list motion, which fades a row that moves into or out of Working. */
   section?: SidebarSection | undefined;
   variantAction: SidebarSweepAction;
@@ -1921,6 +1927,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         data-sidebar-section={props.section}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
+        style={{
+          ...sortableRootProps.style,
+          marginInlineStart: projectInset(props.projectDepth),
+        }}
         className={cn(
           "list-none",
           !outline && skipOffscreenClassName,
