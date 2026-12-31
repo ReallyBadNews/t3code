@@ -4,7 +4,10 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 
 const SCAN_DELAY_MS = 1_000;
 const RETRY_DELAY_MS = 60_000;
+const MAX_RETRY_DELAY_MS = 60 * 60_000;
 const MAX_FAILED_READS = 3;
+/** How many finished threads a first scan reads beyond a full search result. */
+const FIRST_SCAN_READS = 50;
 
 export interface MentionSource {
   /** The most threads `search` returns. */
@@ -56,7 +59,15 @@ async function scanEnvironment(
   const found = await source.search(environmentId);
   if (found === null) return { offline: true, unread: [...due] };
   const revisions = new Map(found);
-  const mayHaveChanged = found.size < source.searchLimit ? record.threadIds(environmentId) : due;
+  const mayHaveChanged = [...record.threadIds(environmentId)];
+  if (found.size >= source.searchLimit) {
+    mayHaveChanged.push(...due);
+    if (record.seenUntil(environmentId) === undefined) {
+      const newest = [...finishedRuns].sort(([, a], [, b]) => (a < b ? 1 : a > b ? -1 : 0));
+      for (const [threadId, completedAt] of newest.slice(0, FIRST_SCAN_READS))
+        if (completedAt !== "") mayHaveChanged.push(threadId);
+    }
+  }
   for (const threadId of mayHaveChanged) {
     const run = finishedRuns.get(threadId);
     if (run !== undefined && !found.has(threadId)) revisions.set(threadId, `unlisted:${run}`);
@@ -111,13 +122,14 @@ export function createMentionScanner(source: MentionSource, record: MentionRecor
       finishedRuns,
       due,
     );
-    // A thread can be too large to ever read, so those reads are not retried forever.
+    for (const threadId of unread) scan.due.add(threadId);
     scan.failedReads = offline || unread.length === 0 ? 0 : scan.failedReads + 1;
-    if (offline || (unread.length > 0 && scan.failedReads < MAX_FAILED_READS)) {
-      for (const threadId of unread) scan.due.add(threadId);
-      if (scan.timer === undefined) schedule(environmentId, scan, RETRY_DELAY_MS);
-      return;
+    if ((offline || unread.length > 0) && scan.timer === undefined) {
+      const delay = Math.min(RETRY_DELAY_MS * 2 ** scan.failedReads, MAX_RETRY_DELAY_MS);
+      schedule(environmentId, scan, delay);
     }
+    // A thread can be too large to ever read. It must not make each session start over.
+    if (offline || (unread.length > 0 && scan.failedReads < MAX_FAILED_READS)) return;
     let seenUntil = "";
     for (const completedAt of finishedRuns.values())
       if (completedAt > seenUntil) seenUntil = completedAt;
