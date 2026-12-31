@@ -74,15 +74,27 @@ describe("resolveFolderLocation", () => {
     const [none, repo] = [list[0]!, list[1]!];
     expect(resolveFolderLocation(repo, null)?.machine.label).toBe("host-mini");
     const chosen = resolveFolderLocation(none, {
+      folderKey: "another",
       key: "gone",
       environmentId: "m1" as EnvironmentId,
     })!;
     expect(chosen.machine.label).toBe("host-m1");
-    const onM1 = { key: chosen.key, environmentId: chosen.machine.environmentId };
+    const onM1 = {
+      folderKey: none.key,
+      key: chosen.key,
+      environmentId: chosen.machine.environmentId,
+    };
     expect(resolveFolderLocation(repo, onM1)?.machine.label).toBe("host-m1");
     const later = folders(repoOnTwo, [offline("m1"), machine("mini")])[1]!;
-    const copy = { key: "m1:Site-Builder", environmentId: "m1" as EnvironmentId };
+    const copy = {
+      folderKey: repo.key,
+      key: "m1:Site-Builder",
+      environmentId: "m1" as EnvironmentId,
+    };
     expect(resolveFolderLocation(later, copy)).toBeNull();
+    const removed = folders([repoOnTwo[1]!], [machine("m1"), machine("mini")])[1]!;
+    expect(removed.key).toBe(repo.key);
+    expect(resolveFolderLocation(removed, copy)).toBeNull();
   });
 });
 

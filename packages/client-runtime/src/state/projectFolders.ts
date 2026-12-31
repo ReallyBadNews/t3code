@@ -106,16 +106,25 @@ export function projectFolders(input: {
     : [{ key: NO_FOLDER_KEY, title: "No folder", locations: scratch }, ...folders];
 }
 
+/** A copy the user picked, and the folder they picked it for. */
+export interface ChosenLocation {
+  readonly folderKey: string;
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+}
+
 /**
- * The machine to use for a folder: the chosen copy, else the copy on the chosen machine, else the
- * first that can run it. A chosen copy that goes offline gives null, so work never moves by itself.
+ * The machine to use for a folder: the copy chosen for it, else the copy on the chosen machine,
+ * else the first that can run it. A chosen copy that goes offline or away gives null, so work never
+ * moves by itself.
  */
 export function resolveFolderLocation(
   folder: ProjectFolder,
-  chosen: { readonly key: string; readonly environmentId: EnvironmentId } | null,
+  chosen: ChosenLocation | null,
 ): FolderLocation | null {
   const exact = folder.locations.find(({ key }) => key === chosen?.key);
   if (exact) return isAvailable(exact) ? exact : null;
+  if (chosen?.folderKey === folder.key) return null;
   const available = folder.locations.filter(isAvailable);
   return (
     available.find(({ machine }) => machine.environmentId === chosen?.environmentId) ??

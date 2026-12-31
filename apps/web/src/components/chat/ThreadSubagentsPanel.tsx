@@ -866,17 +866,15 @@ function StatusFilterButton(props: {
   readonly children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      size="micro"
+      variant="ghost-muted"
       aria-pressed={props.pressed}
+      data-pressed={props.pressed ? "" : undefined}
       onClick={props.onClick}
-      className={cn(
-        "cursor-pointer rounded-sm px-1 py-0.5 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-        props.pressed && "bg-accent text-foreground",
-      )}
     >
       {props.children}
-    </button>
+    </Button>
   );
 }
 

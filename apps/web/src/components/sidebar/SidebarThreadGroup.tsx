@@ -224,8 +224,9 @@ export function useSidebarOutlines(input: {
     );
   };
   const toggled = new Set(stored);
-  const inCollapsedProject = (groupId: string | undefined) => {
-    let parent = groupId === undefined ? undefined : parentGroups.get(groupId);
+  // Closing a project hides the projects inside it from Projects, not their settled threads.
+  const inCollapsedProject = (outline: Outline | undefined) => {
+    let parent = outline?.section === "active" ? parentGroups.get(outline.group.id) : undefined;
     while (parent !== undefined && !toggled.has(parent)) parent = parentGroups.get(parent);
     return parent !== undefined;
   };
@@ -250,7 +251,7 @@ export function useSidebarOutlines(input: {
     orderedThreadKeys: threadKeys.filter(
       (key) =>
         key === routeKey ||
-        (!outlines.get(key)?.collapsed && !inCollapsedProject(outlines.get(key)?.group.id)),
+        (!outlines.get(key)?.collapsed && !inCollapsedProject(outlines.get(key))),
     ),
   };
 }

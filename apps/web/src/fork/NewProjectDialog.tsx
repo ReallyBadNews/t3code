@@ -16,8 +16,10 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
+  type ChosenLocation,
   type FolderLocation,
   NO_FOLDER_KEY,
+  type ProjectFolder,
   projectFolders,
   resolveFolderLocation,
 } from "@t3tools/client-runtime/state/project-folders";
@@ -100,10 +102,7 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
   const [name, setName] = useState("");
   const [goal, setGoal] = useState("");
   const [chosenFolderKey, setFolderKey] = useState<string | null>(null);
-  const [chosenLocation, setLocation] = useState<{
-    key: string;
-    environmentId: EnvironmentId;
-  } | null>(null);
+  const [chosenLocation, setLocation] = useState<ChosenLocation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -138,13 +137,18 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
       folder,
       chosenLocation ??
         (parentLocation && {
+          folderKey: parentFolder!.key,
           key: parentLocation.key,
           environmentId: parentLocation.machine.environmentId,
         }) ??
         null,
     );
-  const chooseLocation = ({ key, machine }: FolderLocation) =>
-    setLocation({ key, environmentId: machine.environmentId });
+  const chooseLocation = (chosen: ProjectFolder, { key, machine }: FolderLocation) => {
+    setFolderKey(chosen.key);
+    setLocation({ folderKey: chosen.key, key, environmentId: machine.environmentId });
+  };
+  // One machine can have two copies of a folder.
+  const showMachinePicker = machines.length > 1 || (folder?.locations.length ?? 0) > 1;
 
   const leadModel = (environmentId: EnvironmentId): ModelSelection => {
     const offered = providers
@@ -319,7 +323,7 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
               />
             </div>
             <div className="flex flex-col gap-1.5">
-              <div className={cn("grid gap-3", machines.length > 1 && "sm:grid-cols-[3fr_2fr]")}>
+              <div className={cn("grid gap-3", showMachinePicker && "sm:grid-cols-[3fr_2fr]")}>
                 <div className="flex min-w-0 flex-col gap-1.5">
                   <Label htmlFor={`${id}-folder`}>Folder</Label>
                   <FolderPicker
@@ -328,12 +332,12 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
                     folder={folder}
                     showMachines={machines.length > 1}
                     onChoose={(next, named) => {
-                      setFolderKey(next.key);
-                      if (named) chooseLocation(named);
+                      if (named) chooseLocation(next, named);
+                      else setFolderKey(next.key);
                     }}
                   />
                 </div>
-                {machines.length > 1 ? (
+                {showMachinePicker ? (
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <Label htmlFor={`${id}-machine`}>Machine</Label>
                     <MachinePicker
@@ -341,8 +345,7 @@ function NewProjectDialog({ parent, close }: { parent: ThreadProject | null; clo
                       folder={folder}
                       location={location}
                       onChoose={(next) => {
-                        if (folder) setFolderKey(folder.key);
-                        chooseLocation(next);
+                        if (folder) chooseLocation(folder, next);
                       }}
                     />
                   </div>
