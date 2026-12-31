@@ -2,6 +2,7 @@
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 
 import type { EnvironmentThreadShell } from "./models.ts";
+import { threadGroups } from "./threadGroups.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 
 /**
@@ -93,8 +94,46 @@ export function threadProjects(
   return roots;
 }
 
-export function flattenProjects(projects: readonly ThreadProject[]): ThreadProject[] {
-  return projects.flatMap((project) => [project, ...flattenProjects(project.children)]);
+/** A project as the list draws it. */
+export interface ListedProject {
+  readonly project: ThreadProject;
+  /** The project's listed threads, with the lead first. */
+  readonly threads: readonly Thread[];
+  /** 0 at the top level. */
+  readonly depth: number;
+  /** The listed project this one sits in. */
+  readonly parentId: string | null;
+}
+
+/**
+ * The projects with a thread in `listed`, each before the ones inside it. A project with no
+ * listed thread is left out, and the ones inside it move up a level.
+ */
+export function listProjects(
+  projects: readonly ThreadProject[],
+  listed: readonly Thread[],
+): readonly ListedProject[] {
+  const threadsByGroup = threadGroups(listed);
+  const list = (
+    siblings: readonly ThreadProject[],
+    depth: number,
+    parentId: string | null,
+  ): ListedProject[] =>
+    siblings.flatMap((project) => {
+      const { id } = project.group;
+      const threads = threadsByGroup.get(id);
+      if (!threads) return list(project.children, depth, parentId);
+      const isLead = (thread: Thread) =>
+        thread.id === project.lead.id && thread.environmentId === project.lead.environmentId;
+      const sorted = [...threads].sort(
+        (a, b) => Number(isLead(b)) - Number(isLead(a)) || b.createdAt.localeCompare(a.createdAt),
+      );
+      return [
+        { project, threads: sorted, depth, parentId },
+        ...list(project.children, depth + 1, id),
+      ];
+    });
+  return list(projects, 0, null);
 }
 
 export function projectLeadBrief(input: {

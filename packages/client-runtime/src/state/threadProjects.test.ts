@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { PROJECT_LEAD_TAG, projectParentTag, threadProjects } from "./threadProjects.ts";
+import {
+  listProjects,
+  PROJECT_LEAD_TAG,
+  projectParentTag,
+  threadProjects,
+} from "./threadProjects.ts";
 
 const now = "2026-12-30T12:00:00.000Z";
 
@@ -74,5 +79,33 @@ describe("threadProjects", () => {
     const done = thread("done12", "project-1", { settledOverride: "settled" });
     expect(outline([lead, open, done])).toEqual([["project-1", "lead", ["open1"], []]]);
     expect(outline([lead, done])).toEqual([]);
+  });
+});
+
+describe("listProjects", () => {
+  const parent = thread("p", "project-1", { tags: [PROJECT_LEAD_TAG] });
+  const older = thread("p-1", "project-1", { createdAt: "2026-12-30T11:01:00.000Z" });
+  const newer = thread("p-2", "project-1", { createdAt: "2026-12-30T11:02:00.000Z" });
+  const nested = thread("c", "project-2", {
+    tags: [PROJECT_LEAD_TAG, projectParentTag("project-1")],
+  });
+  const all = [older, nested, newer, parent];
+  const rows = (listed: readonly EnvironmentThreadShell[]) =>
+    listProjects(threadProjects(all, { now }), listed).map((entry) => [
+      entry.project.group.id,
+      entry.depth,
+      entry.parentId,
+      entry.threads.map(({ id }) => id),
+    ]);
+
+  it("lists the lead first, then the newest thread, and nested projects after them", () => {
+    expect(rows(all)).toEqual([
+      ["project-1", 0, null, ["p", "p-2", "p-1"]],
+      ["project-2", 1, "project-1", ["c"]],
+    ]);
+  });
+
+  it("moves a nested project up when a filter hides its parent", () => {
+    expect(rows([nested])).toEqual([["project-2", 0, null, ["c"]]]);
   });
 });
