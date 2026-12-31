@@ -20,7 +20,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import * as Schema from "effect/Schema";
-import { useLayoutEffect, useState } from "react";
+import { type ReactNode, useLayoutEffect, useState } from "react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { observeResize } from "~/lib/observeResize";
@@ -57,6 +57,7 @@ import {
   SIDEBAR_SORTABLE_DRAG_ENABLED,
   SnoozeWakeLabel,
   TopStatusIcon,
+  projectInset,
   resolveThreadStatusPresentation,
 } from "./SidebarThreadRow";
 import { Button } from "../ui/button";
@@ -75,7 +76,7 @@ import {
 } from "../ui/menu";
 
 type Thread = EnvironmentThreadShell;
-interface Outline {
+export interface Outline {
   readonly id: string;
   readonly group: ThreadGroup;
   readonly members: readonly Thread[];
@@ -202,8 +203,10 @@ export function useSidebarOutlines(input: {
   readonly settledThreads: readonly Thread[];
   /** Every loaded thread, so a heading finds its group's icon in a closed section. */
   readonly loadedThreads: readonly Thread[];
+  /** Fork: the group each nested project sits in. */
+  readonly parentGroups: ReadonlyMap<string, string>;
 }) {
-  const { routeKey, threadKeys } = input;
+  const { routeKey, threadKeys, parentGroups } = input;
   const [stored, setStored] = useLocalStorage(
     COLLAPSED_GROUPS_KEY,
     NO_COLLAPSED_GROUPS,
@@ -218,9 +221,16 @@ export function useSidebarOutlines(input: {
         : [...ids, key].slice(-MAX_COLLAPSED_GROUPS),
     );
   };
+  const toggled = new Set(stored);
+  // Closing a project hides the projects inside it from Projects, not their settled threads.
+  const inCollapsedProject = (outline: Outline | undefined) => {
+    let parent = outline?.section === "active" ? parentGroups.get(outline.group.id) : undefined;
+    while (parent !== undefined && !toggled.has(parent)) parent = parentGroups.get(parent);
+    return parent !== undefined;
+  };
   const outlines = sidebarOutlines(
     input.sections,
-    new Set(stored),
+    toggled,
     routeKey,
     input.settledThreads,
     input.loadedThreads,
@@ -237,7 +247,9 @@ export function useSidebarOutlines(input: {
     toggleGroup,
     // A collapsed group still shows the open thread's row, so settling it finds the thread after it.
     orderedThreadKeys: threadKeys.filter(
-      (key) => key === routeKey || !outlines.get(key)?.collapsed,
+      (key) =>
+        key === routeKey ||
+        (!outlines.get(key)?.collapsed && !inCollapsedProject(outlines.get(key))),
     ),
   };
 }
@@ -262,6 +274,8 @@ export function SidebarThreadGroup(props: {
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
+  /** Fork: set for a project. It keeps its place in Projects, so it has no Pin group. */
+  project?: { menuItems: ReactNode; depth: number; navigationParent: string } | undefined;
 }) {
   const gt = useGT();
   const { group, active, collapsed, members, id, section } = props.outline;
@@ -355,6 +369,7 @@ export function SidebarThreadGroup(props: {
         transform: props.contextDrag ? undefined : CSS.Translate.toString(transform),
         transition,
         visibility: !dragging && transform?.scaleY === 0 ? "hidden" : undefined,
+        marginInlineStart: projectInset(props.project?.depth),
       }}
       // React bubbles events from the portaled menu here; only the heading's own DOM counts.
       onPointerDown={(event) => {
@@ -378,7 +393,8 @@ export function SidebarThreadGroup(props: {
         type="button"
         data-sidebar-row={id}
         data-sidebar-parent={
-          section === "active" || section === "pinned" ? undefined : `shelf:${section}`
+          props.project?.navigationParent ??
+          (section === "active" || section === "pinned" ? undefined : `shelf:${section}`)
         }
         aria-expanded={!collapsed}
         onClick={props.onToggle}
@@ -520,8 +536,9 @@ export function SidebarThreadGroup(props: {
               <T>New thread in group</T>
             </MenuItem>
           )}
+          {props.project?.menuItems}
           <MenuSeparator />
-          {threadGroupPinnable(section) ? (
+          {threadGroupPinnable(section) && !props.project ? (
             <MenuItem disabled={!props.canPin} onClick={() => props.onPin(id)}>
               {section === "pinned" ? <PinOffIcon /> : <PinIcon />}
               {section === "pinned" ? <T>Unpin group</T> : <T>Pin group</T>}
